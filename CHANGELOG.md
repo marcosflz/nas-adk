@@ -1,3 +1,10 @@
+## v0.6.0 (2026-12-13)
+
+### Feat
+
+- **runtime**: context compaction, inline UI instructions and provider stream errors
+- **agents**: user image attachments and quiet routine tool
+
 ## v0.5.0 (2026-11-15)
 
 ### Feat
