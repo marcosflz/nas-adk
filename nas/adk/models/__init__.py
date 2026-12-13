@@ -24,6 +24,7 @@ from nas.adk.models.opencode import OpenCodeLlm
 from nas.adk.models.openrouter import OpenRouterLlm
 from nas.adk.models.router import ModelRouter
 from nas.adk.models.typesafe import JevLlm, TypesafeLlm
+from nas.adk.models.user_images import UserImages
 
 __all__ = [
     "LlmBillingModeError",
@@ -55,4 +56,5 @@ __all__ = [
     "OpenRouterLlm",
     "ToolCall",
     "TypesafeLlm",
+    "UserImages",
 ]
