@@ -172,7 +172,9 @@ def to_anthropic_messages(
             raise LlmRequestError(f"Missing tool results for tool calls: {sorted(pending)}")
         if role == "user":
             text = _text_of(message.get("content"), "user")
-            out.append({"role": "user", "content": [{"type": "text", "text": text}]})
+            # Con ``images`` ([{media_type, data}]) el mensaje lleva también bloques de imagen.
+            content = _tool_result_content(text, message.get("images"))
+            out.append({"role": "user", "content": content if isinstance(content, list) else [{"type": "text", "text": text}]})
         elif role == "assistant":
             blocks = _assistant_blocks(message)
             if not blocks:

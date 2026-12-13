@@ -183,3 +183,23 @@ async def test_changed_snapshot_refuses_resume() -> None:
     store.refs = []
     with pytest.raises(PermissionError, match="snapshot"):
         await runtime.messages(ctx)
+
+
+@pytest.mark.parametrize("frontmatter", [
+    "example-prompt: Resume este PDF en 5 puntos",
+    "metadata:\n  example-prompt: Resume este PDF en 5 puntos",
+])
+def test_example_prompt_is_read_from_root_or_metadata(frontmatter: str) -> None:
+    from nas.adk.skills.packages import parse_skill_md
+
+    manifest, _ = parse_skill_md(
+        f"---\nname: resumen\ndescription: Resume documentos\n{frontmatter}\n---\nHaz un resumen."
+    )
+    assert manifest.examplePrompt == "Resume este PDF en 5 puntos"
+
+
+def test_skills_without_example_prompt_still_parse() -> None:
+    from nas.adk.skills.packages import parse_skill_md
+
+    manifest, _ = parse_skill_md("---\nname: a\ndescription: b\n---\nbody")
+    assert manifest.examplePrompt is None

@@ -268,3 +268,12 @@ async def test_nonce_mismatch_is_rejected() -> None:
             pending,
             client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
         )
+
+
+def test_plan_error_event_in_stream_is_typed():
+    from nas.adk.models.chatgpt.llm import _translate
+    from nas.adk.models.errors import LlmQuotaError
+    from nas.adk.models.openai_compat import stream_error_event
+
+    event = {"type": "error", "error": {"code": "subscription_sharing_usage_limit_exceeded", "message": "límite"}}
+    assert isinstance(_translate(stream_error_event(event)), LlmQuotaError)

@@ -24,6 +24,10 @@ from nas.adk.ui.openui import (
 )
 from nas.adk.ui.prompts import (
     FOLLOWUP_RULES,
+    INLINE_REQUESTED_RULES,
+    INLINE_REMINDER,
+    INLINE_SPEC_HEADER,
+    INLINE_UI_RULES,
     TOOL_CALL_RULE,
     UI_REQUESTED_RULES,
     UI_RULES,
@@ -37,6 +41,10 @@ __all__ = [
     "FOLLOWUP_RULES",
     "FORM_INTERRUPT",
     "FollowupTools",
+    "INLINE_REQUESTED_RULES",
+    "INLINE_REMINDER",
+    "INLINE_SPEC_HEADER",
+    "INLINE_UI_RULES",
     "OPENUI_PRESENT",
     "OPENUI_PROMPT",
     "OPENUI_SPEC",

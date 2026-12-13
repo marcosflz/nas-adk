@@ -33,6 +33,8 @@ class SkillManifest(BaseModel):
     compatibility: str | None = Field(default=None, max_length=500)
     metadata: dict[str, str] = Field(default_factory=dict)
     allowedTools: str | None = None
+    # Petición de ejemplo para probar la skill (`example-prompt`, en la raíz o en `metadata`).
+    examplePrompt: str | None = Field(default=None, max_length=500)
 
     @field_validator("name")
     @classmethod

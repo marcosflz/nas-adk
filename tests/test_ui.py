@@ -204,3 +204,27 @@ async def test_the_recoverable_set_is_configurable():
         if chunk.type == "delta":
             shown += chunk.content or ""
     assert "suggest_followups" in shown
+
+
+async def test_a_recovered_call_is_replayed_with_its_result():
+    """Los items nativos no traen la llamada recuperada: no deben reenviarse."""
+    from nas.adk.models.openai_compat import responses_input
+
+    written = 'Listo.\nsuggest_followups({"questions": ["¿Y en 2023?"]})'
+
+    class Native(BaseLlm):
+        model: str = "native"
+
+        async def generate_content_async(self, request: LlmRequest) -> LlmResponse:
+            item = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": written}]}
+            return LlmResponse(content=written, finish_reason="stop", response_items=[item])
+
+    out = await TextCallRecovery(inner=Native()).generate_content_async(request_with("suggest_followups"))
+    assert out.response_items == []
+    call = out.tool_calls[0]
+    assistant = {"role": "assistant", "content": out.content, "tool_calls": [call.model_dump()]}
+    tool = {"role": "tool", "tool_call_id": call.id, "content": "ok"}
+    items = responses_input([{"role": "user", "content": "hola"}, assistant, tool])
+    calls = [i["call_id"] for i in items if i.get("type") == "function_call"]
+    outputs = [i["call_id"] for i in items if i.get("type") == "function_call_output"]
+    assert calls == outputs == [call.id]

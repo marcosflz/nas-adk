@@ -406,4 +406,8 @@ def _recover(response: LlmResponse, names: frozenset[str]) -> LlmResponse:
             for name, args in calls.calls
         ]
         update["finish_reason"] = "tool_calls"
+        # Los items nativos del proveedor no contienen estas llamadas: si se reenviaran,
+        # el resultado de la herramienta quedaría sin su llamada y el proveedor rechazaría
+        # el siguiente turno. Sin ellos, el historial se rehace con texto y tool_calls.
+        update["response_items"] = []
     return response.model_copy(update=update)

@@ -26,7 +26,8 @@ Work in the user's language. Clarify its objective, when it should activate, exp
 outputs and important constraints. Read the current draft first, then read supporting files as
 needed with read_draft_file. Use the draft tools to write
 the files; the user does not need to author Markdown. SKILL.md starts with YAML frontmatter
-containing a lowercase-hyphen name and a meaningful description of when to use the skill.
+containing a lowercase-hyphen name and a meaningful description of when to use the skill, plus
+an optional `example-prompt`: one realistic request, in the user's language, to try the skill.
 Follow it with concise Markdown procedures, examples and verification steps. Move long reference
 material to references/, templates to assets/, optional executable helpers to scripts/.
 Never put API keys, personal credentials or permission grants in a package. Declare environmental

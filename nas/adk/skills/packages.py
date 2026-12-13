@@ -40,6 +40,12 @@ def parse_skill_md(text: str) -> tuple[SkillManifest, str]:
              if key in {"name", "description", "license", "compatibility", "metadata"}}
     if "allowed-tools" in data:
         known["allowedTools"] = data["allowed-tools"]
+    metadata = data.get("metadata")
+    example = data.get("example-prompt")
+    if example is None and isinstance(metadata, dict):
+        example = metadata.get("example-prompt")
+    if isinstance(example, str) and example.strip():
+        known["examplePrompt"] = example.strip()[:500]
     manifest = SkillManifest.model_validate(known)
     body = "\n".join(lines[end + 1:]).strip()
     if not body:

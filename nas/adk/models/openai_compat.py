@@ -163,6 +163,10 @@ def responses_input(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         elif role in {"user", "assistant", "system", "developer"}:
             if message.get("content") or role != "assistant":
                 items.append({"role": role, "content": message.get("content") or ""})
+            if role == "user":
+                # Imágenes que adjuntó la persona: van en un mensaje de usuario justo detrás.
+                for image in message.get("images") or []:
+                    pending.append({"type": "input_image", "image_url": _data_url(image)})
             for call in message.get("tool_calls") or []:
                 function = call["function"]
                 args = function.get("arguments", "{}")
@@ -340,6 +344,31 @@ def parse_responses_response(data: Mapping[str, Any]) -> LlmResponse:
     )
 
 
+def stream_error_event(event: dict[str, Any]) -> LlmResponseError:
+    """Evento ``error`` del stream de Responses → error con el motivo real.
+
+    La API pública lo manda plano (``{"type": "error", "code", "message"}``); la ruta de
+    planes de ChatGPT lo anida en ``error``. Se aceptan las dos formas y se conserva el
+    código en el cuerpo para que cada proveedor pueda tiparlo.
+    """
+    nested = event.get("error")
+    error = nested if isinstance(nested, dict) else {}
+    message = event.get("message") or error.get("message") or (
+        nested if isinstance(nested, str) else None
+    )
+    code = event.get("code") or error.get("code") or error.get("type")
+    param = event.get("param") or error.get("param")
+    detail = {
+        key: value
+        for key, value in (("code", code), ("message", message), ("param", param))
+        if value
+    }
+    text = str(message or "Responses stream returned an error")
+    if code and str(code) not in text:
+        text = f"{text} ({code})"
+    return LlmResponseError(text, body=json.dumps({"error": detail}) if detail else None)
+
+
 async def parse_responses_stream(
     chunks: AsyncIterator[dict[str, Any]],
 ) -> AsyncGenerator[LlmResponse, None]:
@@ -361,9 +390,7 @@ async def parse_responses_stream(
             yield parse_responses_response(event["response"])
             return
         elif kind == "error":
-            raise LlmResponseError(
-                str(event.get("message") or "Responses stream returned an error")
-            )
+            raise stream_error_event(event)
     raise LlmResponseError("Incomplete Responses stream: missing terminal event")
 
 

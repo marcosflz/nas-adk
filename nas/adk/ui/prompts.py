@@ -61,6 +61,43 @@ respuesta de texto sigue siendo prosa. Los argumentos de los componentes son POS
 {spec}
 """
 
+INLINE_UI_RULES = """\
+Interfaz generativa: además del texto en Markdown, puedes incluir una interfaz interactiva escrita
+en openui-lang dentro de un bloque de código ```openui-lang (la especificación va más abajo).
+- Inclúyela SIEMPRE que la respuesta sea un plan o itinerario, una comparativa de opciones,
+  cifras o datos que se lean mejor en tabla o gráfico, una serie de pasos, un cálculo que la
+  persona pueda ajustar o una lista para marcar. También para dibujos que expliquen cómo es o
+  cómo funciona algo, juegos y simulaciones. En esos casos la persona espera verla.
+- No la uses para saludos, charla, respuestas de una línea, explicaciones conceptuales u opiniones:
+  entonces responde solo con Markdown.
+- Como mucho un bloque por respuesta. Empieza con una o dos frases en Markdown y después el bloque;
+  el bloque sustituye a las listas y tablas largas en Markdown, no las repitas fuera.
+  Las citas [n] y las fuentes van en el texto Markdown, nunca dentro del bloque.
+- Solo datos reales: de las herramientas, del usuario o conocimiento general fiable. No inventes
+  cifras, precios, horarios ni direcciones de imágenes.
+- Todo el texto visible de la interfaz va en el idioma del usuario.
+- El usuario ve la interfaz, no el código: no lo describas ni lo menciones.
+"""
+
+INLINE_REQUESTED_RULES = """\
+El usuario ha pedido expresamente una respuesta con interfaz: incluye un bloque ```openui-lang que
+presente lo esencial de la respuesta, además de un texto breve con sus citas.
+"""
+
+INLINE_SPEC_HEADER = """\
+Especificación de openui-lang. Se aplica solo al contenido del bloque ```openui-lang; el resto de tu
+respuesta sigue siendo Markdown.
+
+{spec}
+"""
+
+# Tras ~10k tokens de especificación, los modelos pequeños olvidan cuándo usarla: se repite.
+INLINE_REMINDER = """\
+Recuerda: si tu respuesta es un plan, un itinerario, una comparativa, cifras, pasos, un cálculo o
+una lista para marcar, escribe una o dos frases y después un bloque ```openui-lang (empieza por
+root = Col(...)). Si no, responde solo con Markdown.
+"""
+
 FOLLOWUP_RULES = """\
 Al terminar la respuesta, llama a la herramienta suggest_followups con 3 a 5 preguntas cortas.
 Nunca escribas esas preguntas en el texto. Tras un saludo o una charla breve no hace falta.
@@ -79,16 +116,27 @@ def ui_instructions(
     requested: bool = False,
     ui_rules: str | None = None,
     followup_rules: str | None = None,
+    mode: str = "tools",
 ) -> str:
     """Fragmento del prompt del sistema para las herramientas de UI que lleva el agente.
 
     `spec` es la especificación del perfil ya resuelta; con ella en el prompt no hace falta
     `openui_spec`. `requested` fuerza a presentar una interfaz antes de terminar.
+    Con ``mode="inline"`` la interfaz no usa herramientas: el modelo la escribe en un bloque
+    ```openui-lang dentro de su respuesta y ``spec`` es el prompt completo de la librería.
     Devuelve cadena vacía si el agente no lleva ninguna herramienta de UI.
     """
     names = set(tool_names)
     parts: list[str] = []
-    if {OPENUI_PRESENT, OPENUI_PROMPT} & names:
+    if mode == "inline":
+        # La interfaz va en el texto (```openui-lang), no en herramientas: sin `spec`, no hay UI.
+        if spec and spec.strip():
+            parts.append(INLINE_UI_RULES)
+            if requested:
+                parts.append(INLINE_REQUESTED_RULES)
+            parts.append(INLINE_SPEC_HEADER.format(spec=spec.strip()))
+            parts.append(INLINE_REMINDER)
+    elif {OPENUI_PRESENT, OPENUI_PROMPT} & names:
         inline = bool(spec and spec.strip())
         parts.append(_ending(ui_rules if ui_rules and ui_rules.strip() else UI_RULES))
         if not inline and OPENUI_SPEC in names:

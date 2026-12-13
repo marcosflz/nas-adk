@@ -18,6 +18,7 @@ from nas.adk.memory.extractor import MemoryExtractor
 from nas.adk.memory.models import Memory, MemoryConflictError, MemoryPolicy, MemoryRunState
 from nas.adk.memory.sqlite_memory_service import SQLiteMemoryService
 from nas.adk.models.base_llm import LlmResponse
+from nas.adk.runners.compaction import COMPACTION_EVENT, ContextCompactor, summary_message
 from nas.adk.sessions.in_memory_session_service import InMemorySessionService
 from nas.adk.skills.runtime import CONTEXT_NAMES, STATE_KEY, SkillRuntime
 from nas.adk.tools.base_tool import BaseTool
@@ -108,6 +109,7 @@ class Runner:
         memory_policy: MemoryPolicy | None = None,
         memory_extractor: MemoryExtractor | None = None,
         skills: SkillRuntime | None = None,
+        compactor: ContextCompactor | None = None,
     ) -> None:
         if (
             min(
@@ -155,6 +157,7 @@ class Runner:
             raise ValueError("Automatic capture requires an explicit MemoryExtractor")
         self._memory_policy, self._memory_extractor = memory_policy, memory_extractor
         self._skills = skills
+        self._compactor = compactor
 
     @property
     def app_name(self) -> str:
@@ -364,13 +367,34 @@ class Runner:
                 return [c for c in visible[index].tool_calls if c["id"] not in answered]
         return []
 
+    @staticmethod
+    def _after_compaction(events: list[Event]) -> tuple[list[Event], str | None]:
+        """Eventos que siguen vigentes tras la última compactación y su resumen.
+
+        El resumen sustituye a todo lo anterior al evento que cubre (``through_event_id``);
+        sin esa marca (p. ej. un resumen sembrado por el host) cubre lo anterior a sí mismo.
+        """
+        index = next(
+            (i for i in range(len(events) - 1, -1, -1) if events[i].type == COMPACTION_EVENT), None
+        )
+        if index is None:
+            return events, None
+        compaction = events[index]
+        through = compaction.metrics.get("through_event_id")
+        cut = next((i + 1 for i, e in enumerate(events[:index]) if e.id == through), index)
+        kept = [e for e in events[cut:] if e.type != COMPACTION_EVENT]
+        return kept, compaction.content or None
+
     def _build_messages(self, events: list[Event], user_message: str | None) -> list[dict[str, Any]]:
         failed = self._failed_invocations(events)
+        events, summary = self._after_compaction(events)
         messages = (
             [{"role": "system", "content": self._agent.instruction}]
             if getattr(self._agent, "instruction", "")
             else []
         )
+        if summary:
+            messages.append(summary_message(summary))
         messages.extend(
             self._model_message(e)
             for e in events
@@ -379,6 +403,74 @@ class Runner:
         if user_message is not None:
             messages.append({"role": "user", "content": user_message})
         return messages
+
+    async def _compact(self, session: Any, events: list[Event], budget: _Budget, invocation: str) -> Event | None:
+        """Resume los turnos antiguos si la conversación se acerca al límite de contexto.
+
+        Nunca bloquea el turno: si falla, el truncado de siempre sigue protegiendo el límite.
+        """
+        compactor = self._compactor
+        if compactor is None:
+            return None
+        kept, previous = self._after_compaction(events)
+        failed = self._failed_invocations(events)
+        turns: list[list[Event]] = []
+        for event in kept:
+            if event.type != "message" or event.parent_invocation_id or event.invocation_id in failed:
+                continue
+            if event.role == "user" or not turns:
+                turns.append([])
+            turns[-1].append(event)
+        if len(turns) <= compactor.keep_turns:
+            return None
+        limit = self._max_context_tokens * 4
+        current = len(json.dumps(self._build_messages(events, None), ensure_ascii=False))
+        if current <= compactor.threshold * limit:
+            return None
+        old = [event for turn in turns[: -compactor.keep_turns] for event in turn]
+        old_messages = [self._model_message(event) for event in old]
+        # Si lo antiguo apenas pesa, resumirlo no libera espacio: lo resuelve el truncado.
+        if len(json.dumps(old_messages, ensure_ascii=False)) < 0.15 * limit:
+            return None
+        if budget.calls >= budget.max_calls:
+            return None
+        started = time.monotonic()
+        try:
+            request = compactor.prepare_request(
+                previous, old_messages, session_id=session.id, max_input_chars=limit,
+            )
+            await budget.wait(self._callbacks.run(
+                "before_model_call", agent_name="__compaction__",
+                messages=request.messages, tools=[],
+            ), "callback_seconds")
+            budget.consume()
+            response = await budget.wait(asyncio.wait_for(
+                compactor.model.generate_content_async(request), compactor.timeout,
+            ), "compaction_seconds")
+            for key, value in response.usage.items():
+                if isinstance(value, int):
+                    budget.usage[key] = budget.usage.get(key, 0) + value
+            await budget.wait(self._callbacks.run(
+                "after_model_call", agent_name="__compaction__", response=response,
+            ), "callback_seconds")
+            summary = compactor.parse_response(response)
+        except BudgetExceeded:
+            raise
+        except Exception as error:
+            await self._notify_error(RuntimeError(
+                f"Context compaction failed ({type(error).__name__}); falling back to truncation"
+            ))
+            return None
+        return await self._record(session.id, Event(
+            author="runner", role="system", type=COMPACTION_EVENT, content=summary,
+            invocation_id=invocation,
+            metrics={
+                "through_event_id": old[-1].id,
+                "compacted_messages": len(old),
+                "chars_before": current,
+                "seconds": time.monotonic() - started,
+            },
+        ), budget)
 
     def _truncate_messages(
         self,
@@ -801,7 +893,13 @@ class Runner:
                 if message is None:
                     raise ValueError("message is required unless resuming")
                 message = self._agent.validate_input(message)
-                messages = self._build_messages(list(session.events), message)
+                history = list(session.events)
+                compaction = await self._compact(session, history, budget, invocation)
+                if compaction is not None:
+                    if all(event.id != compaction.id for event in history):
+                        history.append(compaction)
+                    yield compaction
+                messages = self._build_messages(history, message)
                 user_event = Event(
                     author="user", role="user", content=message, invocation_id=invocation
                 )
